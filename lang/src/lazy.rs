@@ -68,7 +68,11 @@ impl<T: Lazy, const N: usize> Lazy for [T; N] {
 
     #[inline(always)]
     fn size_of(buf: &[u8]) -> usize {
-        N * T::size_of(buf)
+        if T::SIZED {
+            N * T::size_of(buf)
+        } else {
+            (0..N).fold(0, |acc, _| acc + T::size_of(&buf[acc..]))
+        }
     }
 }
 
@@ -196,6 +200,42 @@ mod tests {
             len!(MyEnum::Unnamed(1, 2))
         );
         assert!(!MyEnum::SIZED);
+    }
+
+    #[test]
+    fn array_of_unsized_elements() {
+        // [String; 3] with different-length strings
+        let val: [String; 3] = [
+            String::from("a"),   // borsh: 4 + 1 = 5 bytes
+            String::from("ab"),  // borsh: 4 + 2 = 6 bytes
+            String::from("abc"), // borsh: 4 + 3 = 7 bytes
+        ];
+        let serialized = borsh::to_vec(&val).unwrap();
+        assert_eq!(<[String; 3]>::size_of(&serialized), serialized.len());
+        assert!(!<[String; 3]>::SIZED);
+
+        // [Vec<u8>; 2] with different-length vecs
+        let val: [Vec<u8>; 2] = [vec![1], vec![1, 2, 3]];
+        let serialized = borsh::to_vec(&val).unwrap();
+        assert_eq!(<[Vec<u8>; 2]>::size_of(&serialized), serialized.len());
+
+        // [String; 2] with same-length strings (should also work)
+        let val: [String; 2] = [String::from("ab"), String::from("cd")];
+        let serialized = borsh::to_vec(&val).unwrap();
+        assert_eq!(<[String; 2]>::size_of(&serialized), serialized.len());
+
+        // Empty strings
+        let val: [String; 2] = [String::new(), String::new()];
+        let serialized = borsh::to_vec(&val).unwrap();
+        assert_eq!(<[String; 2]>::size_of(&serialized), serialized.len());
+
+        // Nested: [Vec<String>; 2]
+        let val: [Vec<String>; 2] = [
+            vec![String::from("a")],
+            vec![String::from("bc"), String::from("def")],
+        ];
+        let serialized = borsh::to_vec(&val).unwrap();
+        assert_eq!(<[Vec<String>; 2]>::size_of(&serialized), serialized.len());
     }
 
     #[test]
